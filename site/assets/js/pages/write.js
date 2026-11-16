@@ -2,7 +2,8 @@
 // 글쓰기/수정 — 관리자 또는 (회원 글쓰기가 켜진 게시판의) 회원
 // 파일은 staged 목록에 들고 있다가 저장할 때 업로드한다
 import { getAdminSession, getMemberSession, signInAdmin, signInMember, runQuery, runMutate, naruErrorMessage } from "../core/naru-client.js";
-import { renderHeader, getBoardById, promptNickname, escapeHtml, ownerDisplayName, normalizeSkinType } from "../core/site.js";
+import { renderHeader, guardSiteLock, getBoardById, promptNickname, escapeHtml, ownerDisplayName, normalizeSkinType } from "../core/site.js";
+import { modalAlert } from "../shared/modal.js";
 import { createMediaUploadSession, MAX_MEDIA_BYTES } from "../shared/media-budget.js";
 import { toVideoEmbedSrc, renderVideoFrame } from "../shared/video.js";
 import { getValue, setValue, setText, showNotice, bindImagePicker } from "../shared/ui.js";
@@ -40,6 +41,7 @@ async function init() {
   formEl?.addEventListener("change", clearInvalidField);
 
   const [boot, admin, member] = await Promise.all([renderHeader(), getAdminSession(), getMemberSession()]);
+  if (guardSiteLock(boot)) return;
   uploader = admin || member;
 
   const writableBoards = boot.boards.filter((board) => {
@@ -53,7 +55,7 @@ async function init() {
     gate?.classList.remove("hidden");
     const gateText = document.getElementById("writeGateText");
     if (gateText && uploader) gateText.textContent = "이 사이트에는 회원이 글을 쓸 수 있는 게시판이 없습니다.";
-    const alertFail = (error) => window.alert(naruErrorMessage(error, "로그인을 시작하지 못했습니다."));
+    const alertFail = (error) => modalAlert(naruErrorMessage(error, "로그인을 시작하지 못했습니다."));
     document.getElementById("writeLoginBtn")?.addEventListener("click", () => signInMember().catch(alertFail));
     document.getElementById("writeAdminLoginBtn")?.addEventListener("click", () => signInAdmin().catch(alertFail));
     return;
@@ -644,9 +646,9 @@ function showUploadMsg(text) {
 }
 
 // 등록 실패를 놓치지 않도록 알림창으로도 보여준다
-function alertMsg(el, text, target = null) {
+async function alertMsg(el, text, target = null) {
   showNotice(el, text);
-  window.alert(text);
+  await modalAlert(text);
   if (target) focusWriteField(target);
 }
 

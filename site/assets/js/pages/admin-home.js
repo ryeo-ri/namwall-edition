@@ -2,12 +2,12 @@
 // 관리자 · 홈 소개 관리
 import { runMutate, naruErrorMessage } from "../core/naru-client.js";
 import { loadBoot, clearSiteCache, escapeHtml, parseHomeImages } from "../core/site.js";
-import { getValue, setValue, isChecked, setChecked, showNotice, bindImagePicker } from "../shared/ui.js";
+import { getValue, setValue, setText, isChecked, setChecked, showNotice, bindImagePicker } from "../shared/ui.js";
+import { modalConfirm } from "../shared/modal.js";
 
 let admin = null;
 let savedSettings = {};
 let savedImages = [];   // [{url, source?}]
-const pendingFiles = []; // [{file, previewUrl, uploadedUrl?, source?}]
 const MAX_HOME_IMAGES = 12;
 const MAX_SOURCE_LENGTH = 200; // 이미지 출처 ([라벨]URL 표기)
 let imagesSaving = false;
@@ -21,10 +21,9 @@ export async function initHomeAdmin(adminHandle) {
   renderSavedImages();
 
   bindImageControls();
+  bindSiteAccess();
   document.getElementById("resetHomeBtn")?.addEventListener("click", () => {
     if (imagesSaving) return;
-    clearPending();
-    renderPending();
     fillForm();
     renderSavedImages();
     showMsg("저장된 값으로 되돌렸습니다.");
@@ -46,93 +45,98 @@ function fillForm() {
   setValue("homeIntroHtmlInput", savedSettings.intro || "");
   setValue("homeImageWidthInput", savedSettings.homeImageWidth || "");
   setValue("homeImageHeightInput", savedSettings.homeImageHeight || "");
+  fillSiteAccess();
 }
 
-// 홈 이미지: 선택 → 미리보기(출처 입력) → '업로드'하면 바로 설정에 저장
+// --------------------------------------------------------------------------
+// 사이트 공개 설정 — 공개 / 회원 공개 / 코드 / 비공개 (site:saveAccess)
+// --------------------------------------------------------------------------
+const SITE_ACCESS_LABELS = { public: "공개", member: "회원 공개", code: "코드", private: "비공개" };
+const SITE_ACCESS_DESCS = {
+  public: "누구나 볼 수 있습니다.",
+  member: "나루에 로그인한 회원만 볼 수 있습니다.",
+  code: "입장 비밀번호를 아는 사람만 볼 수 있습니다. 비밀번호를 바꾸면 입장한 브라우저도 다시 물어봅니다.",
+  private: "관리자만 볼 수 있습니다."
+};
+
+function currentAccessMode() {
+  return document.querySelector('input[name="siteAccessMode"]:checked')?.value || "public";
+}
+
+function fillSiteAccess() {
+  const mode = SITE_ACCESS_LABELS[savedSettings.siteAccess] ? savedSettings.siteAccess : "public";
+  document.querySelectorAll('input[name="siteAccessMode"]').forEach((input) => {
+    input.checked = input.value === mode;
+  });
+  setValue("siteAccessCodeInput", "");
+  refreshSiteAccessUI();
+}
+
+function refreshSiteAccessUI() {
+  const mode = currentAccessMode();
+  document.getElementById("siteAccessCodeRow")?.classList.toggle("hidden", mode !== "code");
+  const saved = SITE_ACCESS_LABELS[savedSettings.siteAccess] ? savedSettings.siteAccess : "public";
+  setText("siteAccessCurrent",
+    `${SITE_ACCESS_DESCS[mode]}${saved !== mode ? ` (현재 저장: ${SITE_ACCESS_LABELS[saved]})` : ""}`);
+}
+
+function bindSiteAccess() {
+  document.querySelectorAll('input[name="siteAccessMode"]').forEach((input) => {
+    input.addEventListener("change", refreshSiteAccessUI);
+  });
+  document.getElementById("saveSiteAccessBtn")?.addEventListener("click", async () => {
+    const access = currentAccessMode();
+    const code = getValue("siteAccessCodeInput").trim();
+    const msgEl = document.getElementById("siteAccessMsg");
+    try {
+      await runMutate("site:saveAccess", { access, code });
+      savedSettings.siteAccess = access;
+      clearSiteCache();
+      setValue("siteAccessCodeInput", "");
+      refreshSiteAccessUI();
+      showNotice(msgEl, `공개 설정을 "${SITE_ACCESS_LABELS[access]}"(으)로 저장했습니다.`);
+    } catch (error) {
+      showNotice(msgEl, naruErrorMessage(error, "공개 설정 저장에 실패했습니다."), true);
+    }
+  });
+}
+
+// 홈 이미지: 고르거나 끌어놓으면 바로 업로드해 설정에 저장한다.
+// 한 장 올릴 때마다 저장하므로 중간에 실패해도 그때까지 올린 것은 등록돼 있다.
+// 출처는 '저장된 이미지'의 입력칸에서 적는다.
 function bindImageControls() {
   bindImagePicker({
     button: document.getElementById("selectHomeImagesBtn"),
     input: document.getElementById("homeImageInput"),
     dropZone: document.getElementById("homeImageDropZone"),
     clickZone: true
-  }, (files) => {
+  }, async (files) => {
     if (imagesSaving) return;
-    files.forEach((file) => pendingFiles.push({ file, previewUrl: URL.createObjectURL(file) }));
-    renderPending();
-  });
-  document.getElementById("clearHomeImagesBtn")?.addEventListener("click", () => {
-    if (imagesSaving) return;
-    clearPending();
-    renderPending();
-  });
-
-  document.getElementById("saveHomeImagesBtn")?.addEventListener("click", async () => {
-    if (imagesSaving) return;
-    if (!pendingFiles.length) return showMsg("먼저 이미지를 선택하세요.");
     const room = MAX_HOME_IMAGES - savedImages.length;
-    if (pendingFiles.length > room) {
+    if (files.length > room) {
       return showMsg(room > 0
         ? `홈 이미지는 ${MAX_HOME_IMAGES}장까지입니다. ${room}장만 더 올릴 수 있습니다.`
         : `홈 이미지는 ${MAX_HOME_IMAGES}장까지입니다. 등록된 이미지를 먼저 빼 주세요.`, true);
     }
     setImagesSaving(true);
+    const countEl = document.getElementById("homeImageSelectionCount");
+    let done = 0;
     try {
-      const batch = pendingFiles.slice();
-      // 업로드 결과를 기억해 설정 저장이 실패해도 다시 올리지 않는다
-      for (const item of batch) {
-        if (item.uploadedUrl) continue;
-        showMsg(`${item.file.name} 업로드 중…`);
-        const uploaded = await admin.media.upload(item.file, { keepOriginal: true });
-        item.uploadedUrl = uploaded.url;
+      for (const file of files) {
+        if (countEl) countEl.textContent = `업로드 중… (${done + 1}/${files.length})`;
+        showMsg(`${file.name} 업로드 중…`);
+        const uploaded = await admin.media.upload(file, { keepOriginal: true });
+        await persistImages([...savedImages, { url: uploaded.url }]);
+        done += 1;
+        renderSavedImages();
       }
-      await persistImages([...savedImages, ...batch.map((item) => ({ url: item.uploadedUrl, source: item.source }))]);
-      batch.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-      pendingFiles.splice(0, batch.length);
-      renderPending();
-      renderSavedImages();
-      showMsg("업로드했습니다.");
+      showMsg(`${done}장 업로드했습니다.`);
     } catch (error) {
-      renderPending();
-      showMsg(naruErrorMessage(error, "업로드에 실패했습니다."), true);
+      showMsg(naruErrorMessage(error, done ? `${done}장은 올라갔고, 나머지 업로드에 실패했습니다.` : "업로드에 실패했습니다."), true);
     } finally {
+      if (countEl) countEl.textContent = "";
       setImagesSaving(false);
     }
-  });
-}
-
-function clearPending() {
-  pendingFiles.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-  pendingFiles.length = 0;
-}
-
-function renderPending() {
-  const listEl = document.getElementById("homeImagePendingPreview");
-  const countEl = document.getElementById("homeImageSelectionCount");
-  const clearBtn = document.getElementById("clearHomeImagesBtn");
-  if (countEl) countEl.textContent = pendingFiles.length ? `선택됨 ${pendingFiles.length}개` : "";
-  clearBtn?.classList.toggle("hidden", !pendingFiles.length);
-  if (!listEl) return;
-  listEl.innerHTML = pendingFiles.map((item, index) => `
-    <div class="previewItem">
-      <img class="previewImage" src="${escapeHtml(item.previewUrl)}" alt="">
-      <button type="button" class="admin-image-remove" data-pending-remove="${index}" aria-label="선택 해제">&times;</button>
-      ${renderSourceInput(`data-pending-source="${index}"`, item.source)}
-    </div>
-  `).join("");
-  listEl.querySelectorAll("[data-pending-source]").forEach((input) => {
-    input.addEventListener("input", () => {
-      const item = pendingFiles[Number(input.dataset.pendingSource)];
-      if (item) item.source = input.value;
-    });
-  });
-  listEl.querySelectorAll("[data-pending-remove]").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (imagesSaving) return;
-      const index = Number(button.dataset.pendingRemove);
-      const [removed] = pendingFiles.splice(index, 1);
-      if (removed) URL.revokeObjectURL(removed.previewUrl);
-      renderPending();
-    });
   });
 }
 
@@ -171,7 +175,7 @@ function renderSavedImages() {
   listEl.querySelectorAll("[data-saved-remove]").forEach((button) => {
     button.addEventListener("click", async () => {
       if (imagesSaving) return;
-      if (!window.confirm("이 이미지를 홈 목록에서 뺄까요? (파일은 미디어 라이브러리에 남습니다)")) return;
+      if (!await modalConfirm({ message: "이 이미지를 홈 목록에서 뺄까요?", sub: "파일은 미디어 라이브러리에 남습니다." })) return;
       const index = Number(button.dataset.savedRemove);
       setImagesSaving(true);
       try {
@@ -189,13 +193,11 @@ function renderSavedImages() {
 
 function setImagesSaving(value) {
   imagesSaving = value;
-  ["saveHomeImagesBtn", "selectHomeImagesBtn", "homeImageInput", "clearHomeImagesBtn", "resetHomeBtn"].forEach((id) => {
+  ["selectHomeImagesBtn", "homeImageInput", "resetHomeBtn"].forEach((id) => {
     const button = document.getElementById(id);
     if (button) button.disabled = value;
   });
-  ["homeImagePendingPreview", "homeImageItems"].forEach((id) => {
-    document.getElementById(id)?.querySelectorAll("button, input").forEach((control) => { control.disabled = value; });
-  });
+  document.getElementById("homeImageItems")?.querySelectorAll("button, input").forEach((control) => { control.disabled = value; });
 }
 
 function renderSourceInput(dataAttribute, value) {

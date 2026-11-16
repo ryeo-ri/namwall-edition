@@ -7,6 +7,7 @@ import {
 } from "../core/naru-client.js";
 import { loadBoot, clearSiteCache } from "../core/site.js";
 import { showNotice } from "../shared/ui.js";
+import { modalConfirm, modalAlert } from "../shared/modal.js";
 import { BOARD_VERSION } from "../core/version.js";
 
 const initialized = new Set();
@@ -20,7 +21,7 @@ async function init() {
     const siteUrlEl = document.getElementById("adminSiteUrl");
     if (siteUrlEl) siteUrlEl.textContent = new URL("./", location.href).href;
     document.getElementById("adminLoginBtn")?.addEventListener("click", () => {
-      signInAdmin().catch((error) => window.alert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
+      signInAdmin().catch((error) => modalAlert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
     });
     return;
   }
@@ -98,15 +99,15 @@ async function renderOwnerLink() {
       ? "회원 계정이 연결되어 있지만, 이 브라우저에는 회원 로그인이 없습니다."
       : "연결된 회원 계정이 없습니다. 먼저 회원 로그인을 해주세요.";
     addButton("회원 로그인", true, () => {
-      signInMember().catch((error) => window.alert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
+      signInMember().catch((error) => modalAlert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
     });
     return;
   }
 
   if (linkedId && linkedId === myId) {
     statusEl.textContent = "지금 로그인한 회원 계정이 관리자로 연결되어 있습니다. 모든 페이지에서 관리자로 글을 쓸 수 있습니다.";
-    addButton("연결 해제", false, () => {
-      if (!window.confirm("연결을 해제할까요? 해제하면 일반 페이지에서 관리자 글쓰기가 안 됩니다.")) return;
+    addButton("연결 해제", false, async () => {
+      if (!await modalConfirm({ message: "연결을 해제할까요? 해제하면 일반 페이지에서 관리자 글쓰기가 안 됩니다." })) return;
       setLink("", "연결을 해제했습니다.");
     });
     return;

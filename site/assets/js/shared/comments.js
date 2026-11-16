@@ -7,6 +7,7 @@ import { runQuery, runMutate, getAdminSession, getMemberSession, naruErrorMessag
 import { loadBoot, promptNickname, escapeHtml, formatDateTime, ownerDisplayName } from "../core/site.js";
 import { renderPlainHtml, renderRichText } from "./rich-text.js";
 import { bindPasswordPrompt } from "./ui.js";
+import { modalPrompt, modalConfirm, modalAlert } from "./modal.js";
 
 const MAX_COMMENT_IMAGES = 8;
 const COMMENT_IMAGE_MAX_EDGE = 1400;
@@ -454,7 +455,7 @@ function bindCommentImages(form, pending, isBusy) {
     const incoming = Array.from(files || []).filter((file) => /^image\//i.test(file?.type || ""));
     if (!incoming.length) return;
     if (pending.length + incoming.length > MAX_COMMENT_IMAGES) {
-      window.alert(`이미지는 댓글당 최대 ${MAX_COMMENT_IMAGES}장까지 첨부할 수 있습니다.`);
+      modalAlert(`이미지는 댓글당 최대 ${MAX_COMMENT_IMAGES}장까지 첨부할 수 있습니다.`);
       return;
     }
     processing = true;
@@ -465,7 +466,7 @@ function bindCommentImages(form, pending, isBusy) {
       }
       refresh();
     } catch (error) {
-      window.alert(error?.message || "이미지를 처리하지 못했습니다.");
+      modalAlert(error?.message || "이미지를 처리하지 못했습니다.");
     } finally {
       processing = false;
     }
@@ -534,9 +535,16 @@ function bindDelete(root, reload) {
       const withReplies = hasReplies ? " 답글도 함께 삭제됩니다." : "";
       let password;
       if (button.dataset.askPass === "1") {
-        password = window.prompt(`댓글 비밀번호를 입력하세요.${withReplies}`);
+        password = await modalPrompt({
+          title: "DELETE",
+          input: "password",
+          placeholder: "비밀번호",
+          okLabel: "삭제",
+          danger: true,
+          message: `댓글 비밀번호를 입력하세요.${withReplies}`
+        });
         if (password === null) return;
-      } else if (!window.confirm(`이 댓글을 삭제할까요?${withReplies}`)) {
+      } else if (!await modalConfirm({ title: "DELETE", danger: true, okLabel: "삭제", message: `이 댓글을 삭제할까요?${withReplies}` })) {
         return;
       }
       button.disabled = true;
@@ -544,7 +552,7 @@ function bindDelete(root, reload) {
         await runMutate("comment:remove", password != null ? { id, password } : { id });
         await reload();
       } catch (error) {
-        window.alert(naruErrorMessage(error, "댓글 삭제에 실패했습니다."));
+        await modalAlert(naruErrorMessage(error, "댓글 삭제에 실패했습니다."));
         button.disabled = false;
       }
     });

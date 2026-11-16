@@ -1,11 +1,12 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 게시판 — 스킨별 목록 (BOARD / GUESTBOOK / GALLERY / THREAD / LOG / SCRIPT / PROFILE / BOOKMARK)
 import { runQuery, runMutate, naruErrorMessage } from "../core/naru-client.js";
-import { renderHeader, getBoardById, applyBoardWidth, escapeHtml, peekCachedBoards, normalizeSkinType } from "../core/site.js";
+import { renderHeader, guardSiteLock, getBoardById, applyBoardWidth, escapeHtml, peekCachedBoards, normalizeSkinType } from "../core/site.js";
 import { renderBoardList, renderGuestbook, bindGuestbook } from "../shared/skins.js";
 import { renderGalleryList, bindGallery } from "../skins/gallery.js";
 import { renderThreadList } from "../skins/thread.js";
 import { renderLogFeed, bindLogFeed } from "../skins/log.js";
+import { modalConfirm, modalAlert } from "../shared/modal.js";
 
 const DEFAULT_PAGE_SIZE = 10;
 const PAGER_MAX_VISIBLE = 10; // 페이지 번호는 최대 10개 (원본 Firebase판과 같음)
@@ -42,6 +43,7 @@ async function init() {
   } : null;
 
   const boot = await renderHeader();
+  if (guardSiteLock(boot)) return;
   const board = getBoardById(boot.boards, boardId);
   if (!board) {
     if (listEl) listEl.innerHTML = '<div class="notice">게시판을 찾을 수 없습니다.</div>';
@@ -122,15 +124,15 @@ async function init() {
       const ids = [...listEl.querySelectorAll("[data-post-select]:checked")]
         .map((input) => Number(input.dataset.postSelect))
         .filter(Boolean);
-      if (!ids.length) return window.alert("삭제할 글을 먼저 체크하세요.");
-      if (!window.confirm(`선택한 ${ids.length}개 글을 삭제할까요? 되돌릴 수 없습니다.`)) return;
+      if (!ids.length) return modalAlert("삭제할 글을 먼저 체크하세요.");
+      if (!await modalConfirm({ title: "DELETE", danger: true, okLabel: "삭제", message: `선택한 ${ids.length}개 글을 삭제할까요?`, sub: "되돌릴 수 없습니다." })) return;
       selectDeleteBtn.disabled = true;
       try {
         for (let i = 0; i < ids.length; i += 50) {
           await runMutate("post:removeMany", { ids: ids.slice(i, i + 50) });
         }
       } catch (error) {
-        window.alert(naruErrorMessage(error, "삭제에 실패했습니다."));
+        await modalAlert(naruErrorMessage(error, "삭제에 실패했습니다."));
       } finally {
         selectDeleteBtn.disabled = false;
         await refresh();
@@ -141,14 +143,14 @@ async function init() {
     deleteAllBtn.addEventListener("click", async () => {
       const name = board.title || board.id;
       const scope = activeCategory ? `"${name}" 게시판의 [${activeCategory}] 분류 글을` : `"${name}" 게시판의 글을`;
-      if (!window.confirm(`${scope} 전부 삭제할까요? 되돌릴 수 없습니다.`)) return;
-      if (!window.confirm(`정말로 ${activeCategory ? `[${activeCategory}] 분류의 ` : ""}모든 글과 그 댓글이 삭제됩니다. 계속할까요?`)) return;
+      if (!await modalConfirm({ title: "DELETE ALL", danger: true, okLabel: "전체삭제", message: `${scope} 전부 삭제할까요?`, sub: "되돌릴 수 없습니다." })) return;
+      if (!await modalConfirm({ title: "DELETE ALL", danger: true, okLabel: "계속", message: `정말로 ${activeCategory ? `[${activeCategory}] 분류의 ` : ""}모든 글과 그 댓글이 삭제됩니다. 계속할까요?` })) return;
       deleteAllBtn.disabled = true;
       deleteAllBtn.textContent = "삭제 중…";
       try {
         await runMutate("post:removeAll", { board: board.id, ...(activeCategory ? { category: activeCategory } : {}) });
       } catch (error) {
-        window.alert(naruErrorMessage(error, "전체 삭제 중 오류가 났습니다. 남은 글을 확인하세요."));
+        await modalAlert(naruErrorMessage(error, "전체 삭제 중 오류가 났습니다. 남은 글을 확인하세요."));
       } finally {
         deleteAllBtn.disabled = false;
         deleteAllBtn.textContent = "전체삭제";
@@ -302,13 +304,13 @@ function bindPostDelete(listEl, reload) {
   listEl?.addEventListener("click", async (event) => {
     const button = event.target instanceof Element ? event.target.closest("[data-del-post]") : null;
     if (!button) return;
-    if (!window.confirm("이 글을 삭제할까요? 댓글도 함께 삭제됩니다.")) return;
+    if (!await modalConfirm({ title: "DELETE", danger: true, okLabel: "삭제", message: "이 글을 삭제할까요? 댓글도 함께 삭제됩니다." })) return;
     button.disabled = true;
     try {
       await runMutate("post:remove", { id: Number(button.dataset.delPost) });
       await reload();
     } catch (error) {
-      window.alert(naruErrorMessage(error, "삭제에 실패했습니다."));
+      await modalAlert(naruErrorMessage(error, "삭제에 실패했습니다."));
       button.disabled = false;
     }
   });

@@ -1,6 +1,6 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 사이트 관리 뮤테이션 — 관리자(소유자) 전용
-import { text, requireOwner } from "../modules/guard.js";
+import { text, requireOwner, SITE_ACCESS_MODES } from "../modules/guard.js";
 
 const BOARD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SKINS = ["BOARD", "GUESTBOOK", "GALLERY", "THREAD", "LOG", "SCRIPT", "PROFILE", "BOOKMARK"];
@@ -122,6 +122,32 @@ export async function reorderBoards(ctx, args) {
   if (changes !== ids.length) {
     ctx.fail("CONFLICT", "게시판 목록이 변경되었습니다. 목록을 새로고침한 뒤 다시 시도하세요.");
   }
+  return null;
+}
+
+// 사이트 공개 설정 — public(공개)/member(회원공개)/code(코드)/private(비공개)
+// 코드를 새로 넣으면 입장 토큰도 새로 만든다 — 이전에 입장한 브라우저는 다시 코드를 물어본다.
+export async function saveAccess(ctx, args) {
+  requireOwner(ctx);
+  const access = String((args && args.access) || "");
+  if (!SITE_ACCESS_MODES.includes(access)) ctx.fail("INVALID_REQUEST", "공개 설정 값이 잘못되었습니다.");
+  const code = text(args && args.code, 64, "입장 비밀번호", ctx);
+
+  if (access === "code" && !code) {
+    const { rows } = await ctx.sql`SELECT value FROM settings WHERE key = 'siteCodeHash'`;
+    if (!rows.length || !rows[0].value) ctx.fail("INVALID_REQUEST", "입장 비밀번호를 입력해 주세요.");
+  }
+  if (code) {
+    const hash = await ctx.passwords.hash(code);
+    // 입장 토큰: 코드가 맞는 브라우저가 쿼리마다 실어 보낼 값 — 해시(무작위 솔트 포함)라 추측할 수 없다
+    const token = await ctx.passwords.hash(`${code}:${ctx.now}`);
+    await ctx.sql`INSERT INTO settings (key, value) VALUES ('siteCodeHash', ${hash})
+      ON CONFLICT (key) DO UPDATE SET value = ${hash}`;
+    await ctx.sql`INSERT INTO settings (key, value) VALUES ('siteCodeToken', ${token})
+      ON CONFLICT (key) DO UPDATE SET value = ${token}`;
+  }
+  await ctx.sql`INSERT INTO settings (key, value) VALUES ('siteAccess', ${access})
+    ON CONFLICT (key) DO UPDATE SET value = ${access}`;
   return null;
 }
 

@@ -1,7 +1,7 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 검색 — 제목·본문·출처·태그·댓글
 import { runQuery, naruErrorMessage } from "../core/naru-client.js";
-import { renderHeader, escapeHtml, formatDate } from "../core/site.js";
+import { renderHeader, guardSiteLock, escapeHtml, formatDate } from "../core/site.js";
 import { videoStillUrl } from "../shared/video.js";
 
 let searchInput = null;
@@ -10,7 +10,8 @@ let resultsEl = null;
 let metaEl = null;
 
 async function init() {
-  await renderHeader();
+  const boot = await renderHeader();
+  if (guardSiteLock(boot)) return;
   searchInput = document.getElementById("searchInput");
   tagInput = document.getElementById("tagInput");
   resultsEl = document.getElementById("searchResults");

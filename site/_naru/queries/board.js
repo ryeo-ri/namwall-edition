@@ -1,7 +1,7 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 게시판 읽기 쿼리 — 목록·상세·댓글·방명록·최근 글·태그·검색
 // 누구나 호출할 수 있으므로, 무엇을 보여줄지는 전부 여기서 결정한다.
-import { getBoard, assertBoardReadable, isOwner, isAuthor, resolveCommentTarget, parseJson } from "../modules/guard.js";
+import { getBoard, assertBoardReadable, assertSiteReadable, isOwner, isAuthor, resolveCommentTarget, parseJson } from "../modules/guard.js";
 
 const LIST_MAX = 50;
 // 본문·댓글 응답 바이트 상한 — 쿼리 응답(JSON 1 MiB)에서 이스케이프와 나머지 필드 몫을 뺀 값
@@ -16,6 +16,7 @@ const COMMENT_BUDGET = 450 * 1024;
 // 비밀글 본문·첨부는 관리자·작성자에게만.
 export async function posts(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const board = await getBoard(ctx, args && args.board);
   assertBoardReadable(ctx, board, owner);
   const size = Math.min(Math.max(Number(args && args.size) || 20, 1), LIST_MAX);
@@ -131,8 +132,10 @@ export async function posts(ctx, args) {
 }
 
 // 회원 미디어 업로드 남은 횟수 (시간당 30개 — 연결된 관리자 회원도 같은 한도)
-export async function uploadBudget(ctx) {
+export async function uploadBudget(ctx, args) {
   if (ctx.owner) return { limited: false, remaining: null };
+  const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   if (!ctx.member) ctx.fail("AUTH_REQUIRED", "로그인이 필요합니다.");
   const { rows } = await ctx.sql`
     SELECT created_at FROM _naru_uploads
@@ -151,6 +154,7 @@ export async function uploadBudget(ctx) {
 // 글 상세 — 비밀글은 관리자·작성자·비밀번호 확인 후에만
 export async function post(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const id = Number(args && args.id) || 0;
   const { rows } = await ctx.sql`
     SELECT p.*, pr.nickname FROM posts p
@@ -203,6 +207,7 @@ export async function post(ctx, args) {
 // 비밀 댓글 본문은 관리자·댓글 작성자·글(방명록) 작성자만
 export async function comments(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const { postId, guestbookId, authorId: postAuthor } = await resolveCommentTarget(ctx, args, owner);
   const size = Math.min(Math.max(Math.floor(Number(args && args.size) || 50), 1), LIST_MAX);
   const beforeId = Number(args && args.before) || Number.MAX_SAFE_INTEGER;
@@ -255,6 +260,7 @@ function utf8Length(value) {
 // 게스트 비밀 댓글 열람 (비밀번호 확인)
 export async function commentReveal(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const id = Number(args && args.id) || 0;
   const { rows } = await ctx.sql`SELECT post_id, guestbook_id, author_id, body, is_secret, guest_hash FROM comments WHERE id = ${id}`;
   if (!rows.length) ctx.fail("NOT_FOUND", "댓글을 찾을 수 없습니다.");
@@ -270,6 +276,7 @@ export async function commentReveal(ctx, args) {
 // 방명록 목록 — page(1부터)를 주면 페이지 번호 방식(전체 수·페이지 수 포함), 아니면 before 키셋
 export async function guestbook(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const board = await getBoard(ctx, args && args.board);
   assertBoardReadable(ctx, board, owner);
   const size = Math.min(Math.max(Number(args && args.size) || 20, 1), LIST_MAX);
@@ -322,6 +329,7 @@ export async function guestbook(ctx, args) {
 // 게스트 비밀 방명록 열람
 export async function guestbookReveal(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const id = Number(args && args.id) || 0;
   const { rows } = await ctx.sql`SELECT board_id, author_id, body, is_secret, guest_hash FROM guestbook WHERE id = ${id}`;
   if (!rows.length) ctx.fail("NOT_FOUND", "방명록을 찾을 수 없습니다.");
@@ -337,7 +345,9 @@ export async function guestbookReveal(ctx, args) {
 
 // 홈 최근 업데이트 — 공개 게시판 글만
 export async function recent(ctx, args) {
-  const seeMemberOnly = (await isOwner(ctx)) || !!ctx.member;
+  const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
+  const seeMemberOnly = owner || !!ctx.member;
   const size = Math.min(Math.max(Number(args && args.size) || 5, 1), 20);
   const sql = `
     SELECT p.id, p.title, p.board_id, p.is_secret, p.created_at, b.title AS board_title, b.skin
@@ -358,8 +368,10 @@ export async function recent(ctx, args) {
 }
 
 // 홈 최근 태그 — 최근 공개 글 30개의 태그 상위 10개
-export async function recentTags(ctx) {
-  const seeMemberOnly = (await isOwner(ctx)) || !!ctx.member;
+export async function recentTags(ctx, args) {
+  const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
+  const seeMemberOnly = owner || !!ctx.member;
   const sql = `
     SELECT p.tags FROM posts p JOIN boards b ON b.id = p.board_id
     WHERE b.is_public = 1 AND p.is_secret = 0
@@ -384,6 +396,7 @@ export async function recentTags(ctx) {
 // 태그는 부분 일치, 앞의 #은 무시한다
 export async function search(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const q = String((args && args.q) || "").trim().slice(0, 100);
   const tag = String((args && args.tag) || "").trim().slice(0, 30).replace(/^#+/, "");
   if (!q && !tag) return [];

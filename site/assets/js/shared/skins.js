@@ -2,6 +2,7 @@
 // 스킨 — BOARD(한 줄 목록) · GUESTBOOK(방명록)
 import { runMutate, naruErrorMessage } from "../core/naru-client.js";
 import { promptNickname, escapeHtml, formatDate, formatDateTime, ownerDisplayName } from "../core/site.js";
+import { modalPrompt, modalConfirm, modalAlert } from "./modal.js";
 import { renderPlainHtml } from "./rich-text.js";
 import { renderLockIcon, showNotice } from "./ui.js";
 import { bindReveal, loadComments } from "./comments.js";
@@ -178,16 +179,23 @@ export function bindGuestbook(root, board, reload) {
       const id = Number(button.dataset.gbDelete);
       let password;
       if (button.dataset.askPass === "1") {
-        password = window.prompt("비밀번호를 입력하세요.");
+        password = await modalPrompt({
+          title: "DELETE",
+          input: "password",
+          placeholder: "비밀번호",
+          okLabel: "삭제",
+          danger: true,
+          message: "방명록 비밀번호를 입력하세요."
+        });
         if (password === null) return;
-      } else if (!window.confirm("이 방명록을 삭제할까요?")) {
+      } else if (!await modalConfirm({ title: "DELETE", danger: true, okLabel: "삭제", message: "이 방명록을 삭제할까요?" })) {
         return;
       }
       try {
         await runMutate("guestbook:remove", password != null ? { id, password } : { id });
         await reload();
       } catch (error) {
-        window.alert(naruErrorMessage(error, "삭제에 실패했습니다."));
+        await modalAlert(naruErrorMessage(error, "삭제에 실패했습니다."));
       }
     });
   });

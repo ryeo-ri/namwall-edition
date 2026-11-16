@@ -1,6 +1,6 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 글 쓰기·수정·삭제 — 관리자 또는 (회원 글쓰기가 켜진 게시판의) 회원. 남의 글은 수정·삭제할 수 없다.
-import { text, getBoard, requireProfile, parseImages, isOwner, isAuthor, isHttpsVideoUrl, boardOptions } from "../modules/guard.js";
+import { text, getBoard, requireProfile, parseImages, isOwner, isAuthor, isHttpsVideoUrl, boardOptions, assertSiteReadable } from "../modules/guard.js";
 
 const MAX_BODY = 30000; // 요청 크기 한도(64KiB) 안에서 여유를 둔 값
 
@@ -114,6 +114,7 @@ function cleanAttachments(ctx, raw) {
 
 export async function write(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const board = await getBoard(ctx, args && args.board);
   await assertWritable(ctx, board, owner);
 

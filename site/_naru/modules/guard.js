@@ -47,6 +47,35 @@ export function requireOwner(ctx) {
   if (!ctx.owner) ctx.fail("ACCESS_DENIED", "관리자만 할 수 있습니다.");
 }
 
+// 사이트 공개 설정: public(공개) / member(회원공개) / code(코드 입장) / private(비공개, 관리자만)
+export const SITE_ACCESS_MODES = ["public", "member", "code", "private"];
+
+export async function getSiteAccess(ctx) {
+  const { rows } = await ctx.sql`SELECT key, value FROM settings WHERE key IN ('siteAccess', 'siteCodeToken')`;
+  const map = {};
+  for (const row of rows) map[row.key] = row.value;
+  const mode = SITE_ACCESS_MODES.includes(map.siteAccess) ? map.siteAccess : "public";
+  return { mode, token: String(map.siteCodeToken || "") };
+}
+
+// 사이트 전체 공개 범위 — 관리자면 통과. code 모드는 site:verifyCode가 준 토큰을 args.siteToken으로 받는다.
+export async function assertSiteReadable(ctx, owner, args) {
+  const { mode, token } = await getSiteAccess(ctx);
+  if (mode === "public" || owner) return;
+  if (mode === "member") {
+    if (!ctx.member) ctx.fail("ACCESS_DENIED", "회원만 볼 수 있는 사이트입니다.", { siteAccess: "member" });
+    return;
+  }
+  if (mode === "code") {
+    const supplied = String((args && args.siteToken) || "");
+    if (!token || supplied !== token) {
+      ctx.fail("ACCESS_DENIED", "비밀번호를 입력해야 볼 수 있는 사이트입니다.", { siteAccess: "code" });
+    }
+    return;
+  }
+  ctx.fail("ACCESS_DENIED", "비공개 사이트입니다.", { siteAccess: "private" });
+}
+
 // 비공개 게시판은 관리자만
 export function assertBoardReadable(ctx, board, owner = ctx.owner) {
   if (!board.is_public && !owner) ctx.fail("ACCESS_DENIED", "관리자 전용 게시판입니다.");

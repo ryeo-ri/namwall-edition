@@ -2,7 +2,7 @@
 // 댓글 — 작성(회원·게스트·관리자), 삭제(관리자·작성자·게스트 비밀번호)
 // 게시글 또는 방명록 항목에 단다. 이미지 첨부는 회원·관리자만(나루 미디어 업로드가 회원 전용).
 // 답글: parent = 같은 곳의 댓글 번호. 댓글을 지우면 그 아래 답글까지 함께 지운다.
-import { text, assertGuestWriteAllowed, parseImages, isOwner, resolveCommentTarget, resolveAuthor, assertCanDelete } from "../modules/guard.js";
+import { text, assertGuestWriteAllowed, assertSiteReadable, parseImages, isOwner, resolveCommentTarget, resolveAuthor, assertCanDelete } from "../modules/guard.js";
 
 const REPLY_SKINS = ["BOARD", "LOG", "THREAD", "GUESTBOOK"];
 // ctx.sql 한 문장의 한도: 돌려주는 행 1,000개, 묶는 값 100개
@@ -11,6 +11,7 @@ const DELETE_CHUNK = 90;
 
 export async function add(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const { postId, guestbookId, board } = await resolveCommentTarget(ctx, args, owner);
   assertGuestWriteAllowed(ctx, board, owner, "댓글");
 
@@ -43,6 +44,7 @@ export async function add(ctx, args) {
 
 export async function remove(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const id = Number(args && args.id) || 0;
   const { rows } = await ctx.sql`SELECT post_id, guestbook_id, author_id, guest_hash FROM comments WHERE id = ${id}`;
   if (!rows.length) ctx.fail("NOT_FOUND", "댓글을 찾을 수 없습니다.");

@@ -3,6 +3,7 @@
 import { runMutate, naruErrorMessage } from "../core/naru-client.js";
 import { loadBoot, clearSiteCache, escapeHtml, formatResponsiveWidth } from "../core/site.js";
 import { getValue, setValue, setText, isChecked as checked, setChecked, showNotice, bindImagePicker } from "../shared/ui.js";
+import { modalConfirm } from "../shared/modal.js";
 
 const SKINS = [
   { type: "BOARD", label: "목록형 게시판" },
@@ -414,7 +415,13 @@ async function refreshBoards() {
   listEl.querySelectorAll("[data-board-delete]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.boardDelete;
-      if (!window.confirm(`게시판 "${id}"을 삭제할까요?\n이 게시판의 글·댓글·방명록도 DB에서 모두 삭제됩니다. 되돌릴 수 없습니다.`)) return;
+      if (!await modalConfirm({
+        title: "DELETE",
+        danger: true,
+        okLabel: "삭제",
+        message: `게시판 "${id}"을 삭제할까요? 이 게시판의 글·댓글·방명록도 DB에서 모두 삭제됩니다.`,
+        sub: "되돌릴 수 없습니다."
+      })) return;
       try {
         await runMutate("site:removeBoard", { id });
         clearSiteCache();

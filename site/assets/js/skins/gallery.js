@@ -83,21 +83,53 @@ function renderGalleryCard(post, board, options = {}) {
         ${manageBar}
         ${mediaHtml}
       </div>
-      ${footer}
       ${contentMarkup}
+      ${footer}
     </article>
   `;
 }
 
+// 가로 순서 masonry — 카드 높이를 grid 행 스팬으로 환산해, 높이가 달라도 위로 붙는다.
+// grid-auto-rows(2px)와 MASONRY_ROW는 같은 값이어야 한다.
+// 하단 표기(출처·추가 이미지)는 스팬 계산에서 빼서 카드 사이 틈(V_GAP)에 띄운다 —
+// 표기가 있든 없든 카드 간격이 일정해진다.
+const MASONRY_ROW = 2;
+const MASONRY_V_GAP = 20;
+
+function layoutGalleryMasonry(grid) {
+  grid.querySelectorAll(".gallery-card").forEach((card) => {
+    const footer = card.querySelector(".gallery-card-footer");
+    const height = card.getBoundingClientRect().height
+      - (footer ? footer.getBoundingClientRect().height : 0);
+    card.style.gridRowEnd = `span ${Math.max(1, Math.ceil((height + MASONRY_V_GAP) / MASONRY_ROW))}`;
+  });
+}
+
+function bindGalleryMasonry(root) {
+  const grid = root.querySelector(".gallery-masonry");
+  if (!grid) return;
+  const relayout = () => layoutGalleryMasonry(grid);
+  const observer = new ResizeObserver(relayout);
+  grid.querySelectorAll(".gallery-card").forEach((card) => observer.observe(card));
+  grid.querySelectorAll("img").forEach((img) => {
+    if (!img.complete) img.addEventListener("load", relayout, { once: true });
+  });
+  relayout();
+}
+
 // 비밀글 열람 — 서버가 비밀번호를 확인하면 카드를 다시 그린다
 export function bindGallery(root, board, options = {}) {
+  bindGalleryMasonry(root);
   root.querySelectorAll("[data-gallery-unlock]").forEach((button) => {
     const id = Number(button.dataset.galleryUnlock);
     const box = root.querySelector(`[data-gallery-secret="${id}"]`);
     bindPasswordPrompt(button, box?.querySelector(".gallery-secret-input"), box?.querySelector(".gallery-secret-error"), async (password) => {
       const post = await runQuery("board:post", { id, password });
       const card = root.querySelector(`.gallery-card[data-post-id="${id}"]`);
-      if (card) card.outerHTML = renderGalleryCard({ ...post, isSecret: false }, board, options);
+      if (card) {
+        card.outerHTML = renderGalleryCard({ ...post, isSecret: false }, board, options);
+        bindGalleryMasonry(root);
+      }
     });
   });
 }

@@ -1,9 +1,10 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 방명록 — 작성(회원·게스트·관리자), 삭제(관리자·작성자·게스트 비밀번호)
-import { text, getBoard, assertBoardReadable, assertGuestWriteAllowed, isOwner, resolveAuthor, assertCanDelete } from "../modules/guard.js";
+import { text, getBoard, assertBoardReadable, assertGuestWriteAllowed, assertSiteReadable, isOwner, resolveAuthor, assertCanDelete } from "../modules/guard.js";
 
 export async function add(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const board = await getBoard(ctx, args && args.board);
   assertBoardReadable(ctx, board, owner);
   assertGuestWriteAllowed(ctx, board, owner, "방명록");
@@ -23,6 +24,7 @@ export async function add(ctx, args) {
 
 export async function remove(ctx, args) {
   const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
   const id = Number(args && args.id) || 0;
   const { rows } = await ctx.sql`SELECT author_id, guest_hash FROM guestbook WHERE id = ${id}`;
   if (!rows.length) ctx.fail("NOT_FOUND", "방명록을 찾을 수 없습니다.");

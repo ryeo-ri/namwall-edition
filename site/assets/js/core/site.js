@@ -2,9 +2,10 @@
 // 사이트 공통 — 부트스트랩(설정·게시판·내 프로필, 세션 캐시), 헤더, 공용 포맷 함수
 import {
   naru, runQuery, runMutate, getAdminSession, getMemberSession,
-  naruErrorMessage, sessionHint, clearSessionHint
+  naruErrorMessage, sessionHint, clearSessionHint, signInMember, setSiteToken
 } from "./naru-client.js";
 import { applyDesignSettings, applyHeaderFont, applyOwnerFiles, parseDesignJson } from "../shared/design.js";
+import { modalPrompt, modalAlert } from "../shared/modal.js";
 
 const CACHE_PREFIX = "naru_board_boot_v3";
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -79,7 +80,8 @@ export function loadBoot() {
           boards: (result?.boards || []).map(normalizeBoard),
           me: result?.me || null,
           owner: result?.owner === true,
-          isNew: result?.isNew === true
+          isNew: result?.isNew === true,
+          access: result?.access || null
         };
         writeCache(cacheKey, value);
         currentSettings = value.settings;
@@ -157,6 +159,79 @@ export async function renderHeader() {
   return boot;
 }
 
+// --------------------------------------------------------------------------
+// 사이트 공개 설정 잠금 — boot.access.allowed가 false면 흰 전체 화면을 덮고
+// true를 돌려준다. 각 페이지는 renderHeader 뒤에 이걸 확인하고 그리기를 멈춘다.
+// 코드 모드는 화면 안에서 바로 입력, 회원 모드는 로그인 버튼.
+// --------------------------------------------------------------------------
+const LOCK_SVG = '<svg viewBox="0 0 24 24" class="site-lock-icon" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 11V8a4 4 0 1 1 8 0v3"></path><rect x="5" y="11" width="14" height="9" rx="2"></rect></svg>';
+
+export function guardSiteLock(boot) {
+  const access = boot?.access;
+  if (!access || access.allowed !== false) return false;
+
+  const mode = access.mode;
+  const message = mode === "member" ? "회원만 볼 수 있는 사이트입니다."
+    : mode === "code" ? "비밀번호를 입력하세요."
+      : "비공개 사이트입니다.";
+  const action = mode === "member"
+    ? '<button type="button" class="btn primary" id="siteLockLoginBtn">회원 로그인</button>'
+    : mode === "code"
+      ? `<form class="site-lock-form" id="siteLockForm">
+           <input type="password" class="site-lock-input" id="siteLockCodeInput" placeholder="비밀번호" maxlength="64" autocomplete="off" aria-label="비밀번호">
+           <button type="submit" class="btn primary">입장</button>
+         </form>
+         <p class="site-lock-error hidden" id="siteLockError"></p>`
+      : '<a class="btn" href="admin.html">관리자 로그인</a>';
+
+  const screen = document.createElement("div");
+  screen.className = "site-lock-screen";
+  screen.innerHTML = `
+    <div class="site-lock-box">
+      ${LOCK_SVG}
+      <p class="site-lock-message">${message}</p>
+      ${action}
+    </div>
+  `;
+  document.body.appendChild(screen);
+
+  document.getElementById("siteLockLoginBtn")?.addEventListener("click", function () {
+    this.disabled = true;
+    signInMember()
+      .catch((error) => modalAlert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")))
+      .finally(() => { this.disabled = false; });
+  });
+
+  const form = document.getElementById("siteLockForm");
+  if (form) {
+    const input = document.getElementById("siteLockCodeInput");
+    const errorEl = document.getElementById("siteLockError");
+    const button = form.querySelector("button");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const code = input.value;
+      if (!code) return;
+      button.disabled = true;
+      errorEl.classList.add("hidden");
+      try {
+        const result = await runQuery("site:verifyCode", { code });
+        setSiteToken(result?.token || "");
+        clearSiteCache();
+        location.reload();
+      } catch (error) {
+        errorEl.textContent = error?.details?.wrong
+          ? "비밀번호가 일치하지 않습니다."
+          : naruErrorMessage(error, "입장에 실패했습니다.");
+        errorEl.classList.remove("hidden");
+        button.disabled = false;
+        input.select();
+      }
+    });
+    input.focus();
+  }
+  return true;
+}
+
 const RECHECK_KEY = "naru_board_session_recheck";
 let sessionRechecked = false;
 function scheduleSessionRecheck() {
@@ -176,22 +251,31 @@ function scheduleSessionRecheck() {
   }, 800);
 }
 
-// 닉네임 등록(최초 1회) — 회원이 글·댓글을 쓰려면 필요하다
-export async function promptNickname(message = "사용할 닉네임을 입력하세요. (한글·영문·숫자 2~20자)") {
-  const nickname = window.prompt(message);
-  if (nickname === null) return false;
-  try {
-    await runMutate("account:register", { nickname: nickname.trim() });
-    clearSiteCache();
-    location.reload();
-    return true;
-  } catch (error) {
-    if (error?.details?.unique === "nickname") {
-      window.alert("이미 사용 중인 닉네임입니다.");
-    } else {
-      window.alert(naruErrorMessage(error, "닉네임 등록에 실패했습니다."));
+// 닉네임 등록·변경 — 회원이 글·댓글을 쓰려면 필요하다. 성공하면 새로고침, 취소하면 false
+export async function promptNickname(message = "사용할 닉네임을 입력하세요.", { value = "" } = {}) {
+  let current = value;
+  while (true) {
+    const nickname = await modalPrompt({
+      title: "NICKNAME",
+      message,
+      sub: "한글·영문·숫자 2~20자 (공백·-_. 허용)",
+      placeholder: "닉네임",
+      value: current
+    });
+    if (nickname === null) return false;
+    current = nickname;
+    try {
+      await runMutate("account:register", { nickname: nickname.trim() });
+      clearSiteCache();
+      location.reload();
+      return true;
+    } catch (error) {
+      if (error?.details?.unique === "nickname") {
+        await modalAlert("이미 사용 중인 닉네임입니다.");
+      } else {
+        await modalAlert(naruErrorMessage(error, "닉네임 등록에 실패했습니다."));
+      }
     }
-    return false;
   }
 }
 

@@ -2,10 +2,11 @@
 // 게시물 상세 + 댓글 — 비밀글은 서버가 비밀번호를 확인한 뒤에만 본문을 준다
 // 스킨: THREAD(좌/우 분할) · GALLERY(댓글 없음, 출처·첨부) · SCRIPT(세션 정보 + 로그 뷰어) · PROFILE(네임카드 + 패널)
 import { runQuery, runMutate, naruErrorMessage } from "../core/naru-client.js";
-import { renderHeader, getBoardById, applyBoardWidth, escapeHtml, formatDate, ownerDisplayName, getHttpUrl, renderSourceLinks, normalizeSkinType } from "../core/site.js";
+import { renderHeader, guardSiteLock, getBoardById, applyBoardWidth, escapeHtml, formatDate, ownerDisplayName, getHttpUrl, renderSourceLinks, normalizeSkinType } from "../core/site.js";
 import { renderRichText } from "../shared/rich-text.js";
 import { loadComments } from "../shared/comments.js";
 import { setText } from "../shared/ui.js";
+import { modalPrompt, modalConfirm, modalAlert } from "../shared/modal.js";
 import { renderThreadDetail, bindThreadDetail } from "../skins/thread.js";
 import { isVideoPost, renderVideoFrame } from "../shared/video.js";
 
@@ -15,6 +16,7 @@ async function init() {
   const boardId = params.get("bo") || "";
 
   const boot = await renderHeader();
+  if (guardSiteLock(boot)) return;
   const listUrl = `board.html?bo=${encodeURIComponent(boardId)}`;
   const contentEl = document.getElementById("viewContent");
 
@@ -27,7 +29,13 @@ async function init() {
       break;
     } catch (error) {
       if (error?.details?.secret) {
-        const input = window.prompt(error.details.wrong ? "비밀번호가 일치하지 않습니다. 다시 입력하세요." : "비밀글입니다. 비밀번호를 입력하세요.");
+        const input = await modalPrompt({
+          title: "SECRET",
+          lock: true,
+          input: "password",
+          placeholder: "비밀번호",
+          message: error.details.wrong ? "비밀번호가 일치하지 않습니다. 다시 입력하세요." : "비밀글입니다. 비밀번호를 입력하세요."
+        });
         if (input === null) {
           location.href = listUrl;
           return;
@@ -178,12 +186,12 @@ function renderThreadMode(post, board, listUrl, toolsHtml) {
 
 function bindDeletePost(post, listUrl) {
   document.getElementById("deletePostBtn")?.addEventListener("click", async () => {
-    if (!window.confirm(`게시물 "${post.title || post.id}"을 삭제할까요?`)) return;
+    if (!await modalConfirm({ title: "DELETE", danger: true, okLabel: "삭제", message: `게시물 "${post.title || post.id}"을 삭제할까요?` })) return;
     try {
       await runMutate("post:remove", { id: post.id });
       location.href = listUrl;
     } catch (error) {
-      window.alert(naruErrorMessage(error, "삭제에 실패했습니다."));
+      await modalAlert(naruErrorMessage(error, "삭제에 실패했습니다."));
     }
   });
 }

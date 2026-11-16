@@ -1,11 +1,13 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
 // 홈 — 히어로(소개 글 + 대표 이미지) · 최근 업데이트 · 로그인 창 · 검색 · 최근 태그
 import { runQuery, signInMember, signOutMember, naruErrorMessage } from "../core/naru-client.js";
-import { renderHeader, clearSiteCache, escapeHtml, formatDate, renderSourceLinks, parseHomeImages } from "../core/site.js";
+import { renderHeader, guardSiteLock, clearSiteCache, escapeHtml, formatDate, renderSourceLinks, parseHomeImages, promptNickname } from "../core/site.js";
 import { sanitizeHTML } from "../shared/sanitizer.js";
+import { modalPrompt, modalConfirm, modalAlert } from "../shared/modal.js";
 
 async function init() {
   const boot = await renderHeader();
+  if (guardSiteLock(boot)) return;
 
   renderSetupGuide(boot);
   renderHomeIntro(boot);
@@ -75,7 +77,7 @@ function renderSetupGuide(boot) {
       await navigator.clipboard.writeText(siteUrl);
       event.currentTarget.textContent = "복사했습니다";
     } catch (_error) {
-      window.prompt("이 주소를 복사하세요.", siteUrl);
+      modalPrompt({ title: "COPY", message: "이 주소를 복사하세요.", value: siteUrl, okLabel: "닫기", showCancel: false });
     }
   });
 }
@@ -88,13 +90,19 @@ function renderHomeLogin(boot) {
     ? '<a class="btn small" href="admin.html">관리자 메뉴</a>'
     : '<a class="btn small" href="admin.html">관리자 로그인</a>';
   if (boot.me) {
+    const hasNickname = Boolean(boot.me.nickname);
     body.innerHTML = `
       <span class="home-login-name">${escapeHtml(boot.me.nickname || "회원")}</span>
+      <button type="button" class="btn small" id="homeNicknameBtn">${hasNickname ? "닉네임 변경" : "닉네임 설정"}</button>
       ${boot.owner ? adminButton : ""}
       <button type="button" class="btn small" id="homeLogoutBtn">로그아웃</button>
     `;
+    document.getElementById("homeNicknameBtn")?.addEventListener("click", () => {
+      promptNickname(hasNickname ? "새 닉네임을 입력하세요." : "사용할 닉네임을 입력하세요.",
+        { value: boot.me.nickname || "" });
+    });
     document.getElementById("homeLogoutBtn")?.addEventListener("click", async () => {
-      if (!window.confirm("회원 로그아웃할까요?")) return;
+      if (!await modalConfirm({ title: "LOGOUT", message: "회원 로그아웃할까요?" })) return;
       await signOutMember();
       clearSiteCache();
       location.reload();
@@ -106,7 +114,7 @@ function renderHomeLogin(boot) {
     ${adminButton}
   `;
   document.getElementById("homeLoginBtn")?.addEventListener("click", () => {
-    signInMember().catch((error) => window.alert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
+    signInMember().catch((error) => modalAlert(naruErrorMessage(error, "로그인을 시작하지 못했습니다.")));
   });
 }
 

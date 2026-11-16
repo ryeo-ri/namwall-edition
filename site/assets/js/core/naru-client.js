@@ -99,16 +99,37 @@ async function caller() {
   return naru;
 }
 
+// 사이트 입장 토큰(공개 설정이 '코드'일 때 site:verifyCode가 준 값) — 모든 쿼리·뮤테이션에 실어 보낸다
+const SITE_TOKEN_KEY = "naru_site_access_token";
+
+export function getSiteToken() {
+  try { return localStorage.getItem(SITE_TOKEN_KEY) || ""; } catch (_error) { return ""; }
+}
+
+export function setSiteToken(token) {
+  try {
+    if (token) localStorage.setItem(SITE_TOKEN_KEY, token);
+    else localStorage.removeItem(SITE_TOKEN_KEY);
+  } catch (_error) { /* ignore */ }
+}
+
+function withSiteToken(args) {
+  const token = getSiteToken();
+  if (!token) return args;
+  return { ...(args && typeof args === "object" && !Array.isArray(args) ? args : {}), siteToken: token };
+}
+
 export async function runQuery(name, args) {
+  const sent = withSiteToken(args);
   if (!IS_ADMIN_PAGE && sessionHint() === "anon") {
     refreshSessionHintInBackground();
-    return naru.query(name, args);
+    return naru.query(name, sent);
   }
-  return (await caller()).query(name, args);
+  return (await caller()).query(name, sent);
 }
 
 export async function runMutate(name, args) {
-  return (await caller()).mutate(name, args);
+  return (await caller()).mutate(name, withSiteToken(args));
 }
 
 const ERROR_MESSAGES = {

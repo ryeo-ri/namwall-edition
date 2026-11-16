@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <base href="./">
 <title>관리자</title>
-<link rel="stylesheet" href="assets/css/style.css?v=1.2.0">
+<link rel="stylesheet" href="assets/css/style.css?v=1.3.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@400;500;600;700;800&family=Pixelify+Sans:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
@@ -102,6 +102,25 @@
 
           <div class="settings-block mt-md">
             <div class="settings-block-head">
+              <strong>사이트 공개</strong>
+              <span class="muted small">관리자는 항상 볼 수 있습니다.</span>
+            </div>
+            <div class="site-access-row">
+              <label class="site-access-choice"><input type="radio" name="siteAccessMode" id="siteAccessPublic" value="public"><span>공개</span></label>
+              <label class="site-access-choice"><input type="radio" name="siteAccessMode" id="siteAccessMember" value="member"><span>회원 공개</span></label>
+              <label class="site-access-choice"><input type="radio" name="siteAccessMode" id="siteAccessCode" value="code"><span>코드</span></label>
+              <label class="site-access-choice"><input type="radio" name="siteAccessMode" id="siteAccessPrivate" value="private"><span>비공개</span></label>
+              <span class="site-access-code hidden" id="siteAccessCodeRow">
+                <input id="siteAccessCodeInput" type="text" maxlength="64" autocomplete="off" placeholder="입장 비밀번호 (비우면 유지)" aria-label="입장 비밀번호">
+              </span>
+              <button type="button" class="btn small primary" id="saveSiteAccessBtn">저장</button>
+            </div>
+            <div class="muted small mt-sm" id="siteAccessCurrent"></div>
+            <div class="notice hidden mt-sm" id="siteAccessMsg"></div>
+          </div>
+
+          <div class="settings-block mt-md">
+            <div class="settings-block-head">
               <strong>헤더</strong>
               <span class="muted small">홈 화면 상단 헤더의 가로 길이를 정합니다.</span>
             </div>
@@ -152,14 +171,9 @@
               <input id="homeImageInput" type="file" accept="image/*" multiple class="hidden">
               <div class="admin-image-selection-row">
                 <span class="muted small" id="homeImageSelectionCount" aria-live="polite"></span>
-                <button type="button" class="btn small hidden" id="clearHomeImagesBtn">전체 해제</button>
               </div>
-              <div class="muted small">업로드한 이미지는 나루 미디어에 보관되고 홈에는 방문할 때마다 하나씩 랜덤으로 보입니다.
+              <div class="muted small">선택하면 바로 업로드됩니다. 이미지는 나루 미디어에 보관되고 홈에는 방문할 때마다 하나씩 랜덤으로 보입니다.
                 이미지마다 출처(선택)를 적으면 홈에서 이미지 아래 오른쪽에 작게 보입니다 — <code>[라벨]https://…</code>로 쓰면 라벨이 링크가 됩니다.</div>
-              <div id="homeImagePendingPreview" class="previewGrid admin-image-preview-list"></div>
-              <div class="formRow mt-sm">
-                <button type="button" class="btn primary" id="saveHomeImagesBtn">업로드</button>
-              </div>
             </div>
             <div class="grid tight mt-sm">
               <div class="field-group">
