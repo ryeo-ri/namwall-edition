@@ -3032,10 +3032,12 @@ body.site-page .btn.comment-image-attach{
 /* BOOKMARK 스킨 — 배너 모음 (상단 HTML + 그리드) */
 .bookmark-intro{ margin: 0 0 18px; }
 .bookmark-intro img{ max-width: 100%; height: auto; }
+/* 칸을 배너 크기에 맞추고(max-content) 전체를 가운데로 모아, 배너 사이가 벌어지지 않게 */
 .bookmark-grid{
   display: grid;
-  grid-template-columns: repeat(var(--bookmark-columns, 3), minmax(0, 1fr));
-  gap: 12px 14px;
+  grid-template-columns: repeat(var(--bookmark-columns, 3), max-content);
+  gap: 8px 10px;
+  justify-content: center;
   justify-items: center;
   align-items: start;
 }
