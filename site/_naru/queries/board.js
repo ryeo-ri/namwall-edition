@@ -235,6 +235,7 @@ export async function comments(ctx, args) {
       images: canSee ? parseJson(row.images, []) : [],
       hasPassword: !!row.guest_hash,
       deletable: owner || mine,
+      editable: row.is_owner ? owner : mine,
       createdAt: row.created_at
     };
     // 응답 한도를 넘으면 나머지는 다음 페이지로

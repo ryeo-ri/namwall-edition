@@ -1,7 +1,7 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
-// 댓글 — 목록·작성(회원·게스트)·비밀 댓글·접기·답글·삭제
+// 댓글 — 목록·작성(회원·게스트)·비밀 댓글·접기·답글·수정·삭제
 // options: allowImages(회원·관리자 이미지 첨부, 최대 8장, 1400px WebP) · memberOnly(비로그인 작성 차단)
-//          allowReplies(답글 R) · guestbook(postId 자리에 방명록 항목 번호) · compact · dateFirstHeader · onRendered
+//          allowReplies(답글 R) · allowEdit(수정 E — 쓴 사람만) · guestbook(postId 자리에 방명록 항목 번호) · compact · dateFirstHeader · onRendered
 // 권한 판정은 서버가 하고, 여기서는 받은 플래그대로 그린다.
 import { runQuery, runMutate, getAdminSession, getMemberSession, naruErrorMessage } from "../core/naru-client.js";
 import { loadBoot, promptNickname, escapeHtml, formatDateTime, ownerDisplayName } from "../core/site.js";
@@ -35,7 +35,8 @@ export async function loadComments(postId, container, options = {}) {
 
   const asMember = Boolean(boot.owner || boot.me);
   const canReply = options.allowReplies === true && !(options.memberOnly && !asMember);
-  const view = { options, canReply };
+  const canEdit = options.allowEdit === true;
+  const view = { options, canReply, canEdit };
   let loaded = page.comments; // 오래된 것 → 새것
 
   container.innerHTML = `
@@ -58,6 +59,7 @@ export async function loadComments(postId, container, options = {}) {
     bindDelete(items, reload);
     bindFoldButtons(items);
     if (canReply) bindReplyButtons(items, target, asMember, reload);
+    if (canEdit) bindEditButtons(items, () => loaded, reload, { canAttach, uploader });
   };
   bindItems();
   // 이전 댓글을 불러오면 답글이 부모 아래로 이어지도록 전체 트리를 다시 그린다
@@ -159,7 +161,7 @@ function renderCommentTree(comments, view) {
 function renderCommentItem(comment, view, childrenByParent, depth = 0, visited = new Set()) {
   if (visited.has(comment.id)) return "";
   const nextVisited = new Set(visited).add(comment.id);
-  const { options, canReply } = view;
+  const { options, canReply, canEdit } = view;
   const dateStr = escapeHtml(formatDateTime(comment.createdAt));
   const name = comment.isOwnerComment ? ownerDisplayName() : (comment.name || "익명");
   const nameHtml = `<span class="comment-author">${escapeHtml(name)}</span>`;
@@ -169,8 +171,13 @@ function renderCommentItem(comment, view, childrenByParent, depth = 0, visited =
   const deleteBtn = (comment.deletable || comment.hasPassword)
     ? `<button type="button" class="btn" data-del-comment data-comment-delete="${comment.id}" data-ask-pass="${comment.deletable ? "" : "1"}" title="삭제">D</button>`
     : "";
-  const actions = replyBtn || deleteBtn
-    ? `<span class="comment-admin-actions">${replyBtn}${deleteBtn}</span>`
+  // 수정은 쓴 사람만: 관리자·회원은 서버가 준 editable, 게스트는 비밀번호를 걸어 둔 댓글
+  const guestEditable = comment.hasPassword && !comment.isOwnerComment && !comment.isMember;
+  const editBtn = canEdit && (comment.editable || guestEditable)
+    ? `<button type="button" class="btn" data-comment-edit="${comment.id}" data-ask-pass="${comment.editable ? "" : "1"}" aria-expanded="false" title="수정">E</button>`
+    : "";
+  const actions = replyBtn || editBtn || deleteBtn
+    ? `<span class="comment-admin-actions">${replyBtn}${editBtn}${deleteBtn}</span>`
     : "";
 
   const metaLeft = options.dateFirstHeader ? `<span class="muted small">${dateStr}</span>` : nameHtml;
@@ -217,6 +224,7 @@ function renderCommentItem(comment, view, childrenByParent, depth = 0, visited =
         <div class="comment-meta-right">${metaRight}</div>
       </div>
       ${bodyHtml}
+      ${editBtn ? `<div data-edit-slot="${comment.id}"></div>` : ""}
       ${canReply ? `<div data-reply-slot="${comment.id}"></div>` : ""}
       ${repliesHtml ? `<div class="comment-replies">${repliesHtml}</div>` : ""}
     </article>
@@ -335,6 +343,136 @@ function bindReplyForm(form, target, parentId, reload) {
     } finally {
       busy = false;
       if (submitBtn?.isConnected) submitBtn.disabled = false;
+    }
+  });
+}
+
+// 수정 폼: E를 누른 댓글의 본문 자리에 한 번에 하나만 연다.
+// 내용·접기를 고치고, withImages면 첨부 이미지도 빼거나 더 붙인다.
+function renderEditForm(withImages) {
+  return `
+    <form class="comment-reply-form comment-edit-form" style="margin-left:0" autocomplete="off">
+      <textarea class="comment-memo-input" rows="3" placeholder="내용"></textarea>
+      ${withImages ? '<div class="comment-image-previews hidden"></div>' : ""}
+      <div class="comment-form-row-inline comment-form-row-options">
+        <label class="comment-toggle"><input type="checkbox" class="comment-fold-toggle"> <span>접기</span></label>
+        ${withImages ? `<button type="button" class="btn comment-image-attach">이미지 첨부</button>
+        <input type="file" class="comment-image-input hidden" accept="image/*" multiple>` : ""}
+        <button type="submit" class="btn primary comment-submit-btn">저장</button>
+        <button type="button" class="btn" data-edit-cancel>취소</button>
+      </div>
+      <div class="comment-msg notice small hidden"></div>
+    </form>
+  `;
+}
+
+// 수정하는 동안 가리는 것: 그 댓글의 본문·펼치기 버튼·비밀 댓글 잠금 상자 (답글은 그대로 둔다).
+// 이미지를 고치는 폼이면 원래 이미지 줄도 가린다 — 폼의 미리보기가 대신 보여 준다.
+const EDIT_HIDDEN = ":scope > .comment-content, :scope > .comment-more-btn, :scope > .comment-secret-lock";
+const EDIT_HIDDEN_IMAGES = `${EDIT_HIDDEN}, :scope > .comment-images`;
+
+function closeEditForms(root) {
+  root.querySelectorAll("[data-edit-slot]").forEach((slot) => {
+    if (!slot.firstElementChild) return;
+    slot.innerHTML = "";
+    slot.closest(".comment-item")?.querySelectorAll(EDIT_HIDDEN_IMAGES).forEach((el) => el.classList.remove("hidden"));
+  });
+  root.querySelectorAll("[data-comment-edit]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+}
+
+function bindEditButtons(root, getComments, reload, { canAttach, uploader }) {
+  root.querySelectorAll("[data-comment-edit]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = Number(button.dataset.commentEdit);
+      const item = button.closest(".comment-item");
+      const slot = root.querySelector(`[data-edit-slot="${id}"]`);
+      const comment = getComments().find((entry) => entry.id === id);
+      if (!item || !slot || !comment) return;
+      const wasOpen = Boolean(slot.firstElementChild);
+      closeEditForms(root);
+      if (wasOpen) return;
+
+      // 게스트 댓글은 비밀번호를 먼저 받는다. 아직 열지 않은 비밀 댓글은 그 비밀번호로 본문을 가져온다.
+      let password;
+      let body = comment.body;
+      if (button.dataset.askPass === "1") {
+        password = await modalPrompt({
+          title: "EDIT",
+          input: "password",
+          placeholder: "비밀번호",
+          okLabel: "확인",
+          message: "댓글 비밀번호를 입력하세요."
+        });
+        if (password === null) return;
+        if (body == null) {
+          try {
+            ({ body } = await runQuery("board:commentReveal", { id, password }));
+          } catch (error) {
+            await modalAlert(naruErrorMessage(error, "댓글을 불러오지 못했습니다."));
+            return;
+          }
+        }
+      }
+      if (body == null || !slot.isConnected) return;
+
+      closeEditForms(root);
+      // 이미지는 회원·관리자 댓글만 (게스트는 첨부할 수 없다)
+      const withImages = Boolean(canAttach && uploader && comment.editable);
+      slot.innerHTML = renderEditForm(withImages);
+      item.querySelectorAll(withImages ? EDIT_HIDDEN_IMAGES : EDIT_HIDDEN).forEach((el) => el.classList.add("hidden"));
+      button.setAttribute("aria-expanded", "true");
+      const form = slot.querySelector("form");
+      const textarea = form.querySelector("textarea");
+      textarea.value = body;
+      textarea.rows = Math.min(12, Math.max(3, body.split("\n").length + 1));
+      form.querySelector(".comment-fold-toggle").checked = Boolean(comment.more);
+      form.querySelector("[data-edit-cancel]").addEventListener("click", () => closeEditForms(root));
+      bindEditForm(form, comment, password, reload, withImages ? uploader : null);
+      textarea.focus();
+    });
+  });
+}
+
+// uploader가 있으면 이미지도 고친다: 이미 올라간 이미지는 주소 그대로, 새로 붙인 것만 올린다
+function bindEditForm(form, comment, password, reload, uploader) {
+  const showMsg = bindFormBasics(form);
+  const submitBtn = form.querySelector(".comment-submit-btn");
+  const existing = Array.isArray(comment.images) ? comment.images.filter(Boolean) : [];
+  const pendingImages = existing.map((url) => ({ previewUrl: url, uploadedUrl: url }));
+  let busy = false;
+  const imageControls = uploader ? bindCommentImages(form, pendingImages, () => busy) : null;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    if (imageControls?.isProcessing()) return showMsg("이미지 처리 후 다시 저장해 주세요.");
+    const body = form.querySelector(".comment-memo-input").value.trim();
+    const more = form.querySelector(".comment-fold-toggle").checked;
+    const imageCount = imageControls ? pendingImages.length : existing.length;
+    if (!body && !imageCount) return showMsg("내용을 입력해 주세요.");
+    busy = true;
+    submitBtn.disabled = true;
+    imageControls?.setBusy(true);
+    try {
+      const payload = { id: comment.id, body, more, ...(password != null ? { password } : {}) };
+      if (imageControls) {
+        if (pendingImages.some((item) => !item.uploadedUrl)) showMsg("이미지 업로드 중…");
+        // 업로드 결과를 기억해 저장이 실패해도 다시 올리지 않는다
+        for (const item of pendingImages) {
+          if (!item.uploadedUrl) item.uploadedUrl = (await uploader.media.upload(item.blob, { keepOriginal: true })).url;
+        }
+        payload.images = pendingImages.map((item) => item.uploadedUrl);
+      }
+      await runMutate("comment:edit", payload);
+      pendingImages.forEach((item) => { if (item.blob) URL.revokeObjectURL(item.previewUrl); });
+      await reload();
+    } catch (error) {
+      showMsg(naruErrorMessage(error, "댓글 수정에 실패했습니다."));
+    } finally {
+      busy = false;
+      if (submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        imageControls?.setBusy(false);
+      }
     }
   });
 }
@@ -489,10 +627,11 @@ function bindCommentImages(form, pending, isBusy) {
     if (!removeBtn) return;
     const index = Number(removeBtn.dataset.imageRemove);
     if (!Number.isInteger(index) || index < 0 || index >= pending.length) return;
-    URL.revokeObjectURL(pending[index].previewUrl);
+    if (pending[index].blob) URL.revokeObjectURL(pending[index].previewUrl);
     pending.splice(index, 1);
     refresh();
   });
+  if (pending.length) refresh(); // 수정 폼: 이미 붙어 있던 이미지
   return {
     isProcessing: () => processing,
     setBusy(value) {

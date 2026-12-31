@@ -180,6 +180,7 @@ function renderThreadMode(post, board, listUrl, toolsHtml) {
     dateFirstHeader: true,
     allowImages: true,
     allowReplies: true,
+    allowEdit: true,
     memberOnly: board?.options?.memberComment === true
   });
 }

@@ -151,6 +151,25 @@ export async function assertCanDelete(ctx, owner, row, args, scope) {
   }
 }
 
+// 댓글 수정 권한: 쓴 사람만 — 관리자 댓글은 관리자, 회원 댓글은 그 회원, 게스트 댓글은 비밀번호 확인.
+// 관리자라도 남의 댓글 내용은 고치지 못한다(삭제만 가능).
+export async function assertCanEditComment(ctx, owner, row, args, scope) {
+  if (row.is_owner) {
+    if (!owner) ctx.fail("ACCESS_DENIED", "작성자만 수정할 수 있습니다.");
+    return;
+  }
+  if (row.author_id) {
+    if (!isAuthor(ctx, row.author_id)) ctx.fail("ACCESS_DENIED", "작성자만 수정할 수 있습니다.");
+    return;
+  }
+  if (!row.guest_hash) ctx.fail("ACCESS_DENIED", "비밀번호 없이 쓴 댓글은 수정할 수 없습니다.");
+  const password = String((args && args.password) || "");
+  if (!password) ctx.fail("ACCESS_DENIED", "비밀번호를 입력하세요.", { needPassword: true });
+  if (!(await ctx.passwords.verify(password, row.guest_hash, scope))) {
+    ctx.fail("ACCESS_DENIED", "비밀번호가 일치하지 않습니다.");
+  }
+}
+
 export function parseImages(value, ctx, max = 24) {
   if (value == null) return "[]";
   if (!Array.isArray(value)) ctx.fail("INVALID_REQUEST", "이미지 목록 형식이 잘못되었습니다.");

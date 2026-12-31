@@ -1,8 +1,8 @@
 // NAMWALL Edition Copyright (c) 2026 NAMWALL — MPL-2.0 (https://mozilla.org/MPL/2.0/)
-// 댓글 — 작성(회원·게스트·관리자), 삭제(관리자·작성자·게스트 비밀번호)
+// 댓글 — 작성(회원·게스트·관리자), 수정(작성자·게스트 비밀번호), 삭제(관리자·작성자·게스트 비밀번호)
 // 게시글 또는 방명록 항목에 단다. 이미지 첨부는 회원·관리자만(나루 미디어 업로드가 회원 전용).
 // 답글: parent = 같은 곳의 댓글 번호. 댓글을 지우면 그 아래 답글까지 함께 지운다.
-import { text, assertGuestWriteAllowed, assertSiteReadable, parseImages, isOwner, resolveCommentTarget, resolveAuthor, assertCanDelete } from "../modules/guard.js";
+import { text, assertGuestWriteAllowed, assertSiteReadable, parseImages, isOwner, resolveCommentTarget, resolveAuthor, assertCanDelete, assertCanEditComment, parseJson } from "../modules/guard.js";
 
 const REPLY_SKINS = ["BOARD", "LOG", "THREAD", "GUESTBOOK"];
 // ctx.sql 한 문장의 한도: 돌려주는 행 1,000개, 묶는 값 100개
@@ -40,6 +40,30 @@ export async function add(ctx, args) {
     VALUES (${postId}, ${guestbookId}, ${parentId}, ${author.authorId}, ${author.isOwner}, ${author.guestName}, ${author.guestHash}, ${body}, ${images}, ${isSecret}, ${more}, ${ctx.now})
     RETURNING id`;
   return { id: inserted[0].id };
+}
+
+// 수정: 내용·접기·첨부 이미지를 바꾼다. 비밀 여부·답글 위치·작성 시각은 그대로 둔다.
+export async function edit(ctx, args) {
+  const owner = await isOwner(ctx);
+  await assertSiteReadable(ctx, owner, args);
+  const id = Number(args && args.id) || 0;
+  const { rows } = await ctx.sql`SELECT post_id, guestbook_id, author_id, is_owner, guest_hash, images FROM comments WHERE id = ${id}`;
+  if (!rows.length) ctx.fail("NOT_FOUND", "댓글을 찾을 수 없습니다.");
+  const row = rows[0];
+  await resolveCommentTarget(ctx, { post: row.post_id, guestbook: row.guestbook_id }, owner);
+  await assertCanEditComment(ctx, owner, row, args, `comment:${id}`);
+
+  // 이미지 목록(args.images)을 주면 그대로 바꾼다 — 회원·관리자 댓글만(게스트는 첨부할 수 없다)
+  let images = String(row.images || "[]");
+  if (args && args.images != null) {
+    if (!row.is_owner && !row.author_id) ctx.fail("ACCESS_DENIED", "이미지 첨부는 회원만 할 수 있습니다.");
+    images = parseImages(args.images, ctx, 8);
+  }
+  const hasImages = parseJson(images, []).length > 0;
+  const body = text(args && args.body, 5000, "내용", ctx, { required: !hasImages });
+  const more = (args && args.more) === true ? 1 : 0;
+  await ctx.sql`UPDATE comments SET body = ${body}, images = ${images}, more = ${more} WHERE id = ${id}`;
+  return { id };
 }
 
 export async function remove(ctx, args) {
